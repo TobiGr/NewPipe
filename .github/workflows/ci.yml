@@ -1,5 +1,16 @@
 name: CI
 
+env:
+  IGNORE_PATHS: |
+    README.md
+    doc/*
+    fastlane/*
+    assets/*
+    .github/*.md
+    .github/**/*.md
+    .github/FUNDING.yml
+    .github/ISSUE_TEMPLATE/*
+
 on:
   workflow_dispatch:
   pull_request:
@@ -22,35 +33,50 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+
       - name: Determine if only ignored files changed
         id: check
         run: |
-          echo "Checking changed files against ignore list..."
-          # If not a pull_request event, assume there are relevant changes
+          echo "Checking changed files against ignore list on PRs..."
+          
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "only_ignored=false" >> $GITHUB_OUTPUT
+            echo "only_ignored=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git fetch origin ${{ github.event.pull_request.base.ref }} --depth=1 || true
+
+          git fetch origin "${{ github.event.pull_request.base.ref }}" --depth=1 || true
           CHANGED=$(git diff --name-only origin/${{ github.event.pull_request.base.ref }}...HEAD || true)
+
           echo "$CHANGED"
+
           if [ -z "$CHANGED" ]; then
-            echo "only_ignored=true" >> $GITHUB_OUTPUT
+            echo "only_ignored=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+
           only_ignored=true
-          for file in $CHANGED; do
-            case "$file" in
-              README.md | doc/* | fastlane/* | assets/* | .github/*.md | .github/**/*.md | .github/FUNDING.yml | .github/ISSUE_TEMPLATE/*)
-                # ignored file - continue
-                ;;
-              *)
+
+          while IFS= read -r file; do
+            ignored=false
+
+            while IFS= read -r pattern; do
+              [ -z "$pattern" ] && continue
+
+              case "$file" in
+                $pattern)
+                  ignored=true
+                  break
+                  ;;
+              esac
+            done <<< "$IGNORE_PATHS"
+
+            if [ "$ignored" = false ]; then
               only_ignored=false
               break
-                ;;
-            esac
-          done
-          echo "only_ignored=$only_ignored" >> $GITHUB_OUTPUT
+            fi
+          done <<< "$CHANGED"
+
+          echo "only_ignored=$only_ignored" >> "$GITHUB_OUTPUT"
 
   build-and-test-jvm:
     needs: detect-changes
